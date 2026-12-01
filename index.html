@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Gravar áudio · MB Advocacia</title>
+<style>
+  :root { --fundo:#f4f5f7; --cartao:#fff; --texto:#1d2430; --suave:#5f6b7a; --borda:#dde2e8; --primaria:#14325c; --perigo:#b42318; --ok:#0f7b3f; }
+  @media (prefers-color-scheme: dark) { :root { --fundo:#11161d; --cartao:#1a212b; --texto:#e8edf3; --suave:#9aa6b4; --borda:#2c3541; --primaria:#7fa7e0; --perigo:#f07167; --ok:#4cc38a; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--fundo); color:var(--texto); }
+  main { max-width:460px; margin:32px auto; padding:0 16px; }
+  .cartao { background:var(--cartao); border:1px solid var(--borda); border-radius:14px; padding:22px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .para { color:var(--suave); margin:0 0 18px; font-size:14px; }
+  .para b { color:var(--texto); }
+  .tempo { font:600 44px/1 ui-monospace, "SF Mono", Consolas, monospace; text-align:center; margin:18px 0 6px; letter-spacing:1px; }
+  .estado { text-align:center; color:var(--suave); min-height:22px; font-size:14px; }
+  .botoes { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; margin-top:18px; }
+  button { font:inherit; padding:11px 18px; border-radius:10px; border:1px solid var(--borda); background:var(--cartao); color:var(--texto); cursor:pointer; min-width:110px; }
+  button.prim { background:var(--primaria); border-color:var(--primaria); color:#fff; }
+  button.grav { background:var(--perigo); border-color:var(--perigo); color:#fff; }
+  button:disabled { opacity:.45; cursor:default; }
+  audio { width:100%; margin-top:16px; }
+  .msg { margin-top:16px; padding:12px 14px; border-radius:10px; font-size:14px; display:none; }
+  .msg.ok { display:block; background:color-mix(in srgb, var(--ok) 14%, transparent); color:var(--ok); }
+  .msg.erro { display:block; background:color-mix(in srgb, var(--perigo) 14%, transparent); color:var(--perigo); }
+  .rodape { text-align:center; color:var(--suave); font-size:12px; margin-top:14px; }
+  .ponto { display:inline-block; width:10px; height:10px; border-radius:50%; background:var(--perigo); margin-right:6px; animation:pisca 1s infinite; vertical-align:middle; }
+  @keyframes pisca { 50% { opacity:.2; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="cartao">
+    <h1>Gravar áudio</h1>
+    <p class="para" id="para">Carregando o link…</p>
+    <div class="tempo" id="tempo">0:00</div>
+    <div class="estado" id="estado"></div>
+    <audio id="ouvir" controls hidden></audio>
+    <div class="botoes">
+      <button class="grav" id="bGravar" disabled>Gravar</button>
+      <button id="bParar" disabled>Parar</button>
+      <button id="bRegravar" disabled>Regravar</button>
+      <button class="prim" id="bEnviar" disabled>Enviar</button>
+    </div>
+    <div class="msg" id="msg"></div>
+  </div>
+  <p class="rodape" id="rodape">MB Advocacia · link de uso único</p>
+</main>
+<script>
+(() => {
+  const API = 'https://n8n.mbtributario.com.br/webhook/';
+  const MAX_SEG = 300;
+  const $ = (id) => document.getElementById(id);
+  let c = new URLSearchParams(location.search).get('c') || '';
+  // tira o token da barra de endereço (não fica no histórico nem em print de tela); guarda na aba para sobreviver a um F5
+  try { if (c) sessionStorage.setItem('gravador_c', c); else c = sessionStorage.getItem('gravador_c') || ''; } catch (e) {}
+  try { history.replaceState(null, '', location.pathname); } catch (e) {}
+  let rec = null, stream = null, partes = [], blob = null, mime = '', inicio = 0, timer = null, segundos = 0, enviado = false;
+
+  const msg = (texto, tipo) => { const m = $('msg'); m.textContent = texto; m.className = 'msg ' + (tipo || ''); };
+  const fmt = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+  const botoes = (g, p, r, e) => { $('bGravar').disabled = !g; $('bParar').disabled = !p; $('bRegravar').disabled = !r; $('bEnviar').disabled = !e; };
+
+  async function carregar() {
+    if (!/^[0-9a-f]{48}$/.test(c)) { $('para').textContent = 'Link inválido. Peça outro no painel.'; return; }
+    try {
+      const r = await fetch(API + 'gravador-audio-info?c=' + c, { cache: 'no-store' });
+      const j = await r.json();
+      if (!j.ok) { $('para').textContent = (j.erro || 'Link inválido') + '.'; return; }
+      $('para').innerHTML = '';
+      const t = document.createElement('span');
+      t.append('Para ', Object.assign(document.createElement('b'), { textContent: j.lead }), ' · ' + j.telefone, document.createElement('br'),
+               'Pela conexão ', Object.assign(document.createElement('b'), { textContent: j.conexao }), ' · enviado por ' + j.sdr);
+      $('para').append(t);
+      const exp = new Date(j.expira_em);
+      $('rodape').textContent = 'MB Advocacia · link de uso único · vale até ' + exp.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      botoes(true, false, false, false);
+      $('estado').textContent = 'Clique em Gravar e permita o microfone.';
+    } catch (e) { $('para').textContent = 'Não consegui abrir o link. Confira a internet e tente de novo.'; }
+  }
+
+  async function gravar() {
+    msg('');
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+    } catch (e) { msg('Sem acesso ao microfone: ' + (e.message || e.name) + '. Libere o microfone para esta página.', 'erro'); return; }
+    mime = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/webm', 'audio/mp4'].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+    rec = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined);
+    mime = rec.mimeType || mime || 'audio/webm';
+    partes = [];
+    rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) partes.push(ev.data); };
+    rec.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      blob = new Blob(partes, { type: mime });
+      const a = $('ouvir'); a.src = URL.createObjectURL(blob); a.hidden = false;
+      $('estado').textContent = 'Ouça antes de enviar, se quiser.';
+      botoes(false, false, true, true);
+    };
+    rec.start(250);
+    inicio = Date.now(); segundos = 0;
+    $('estado').innerHTML = '<span class="ponto"></span>Gravando…';
+    botoes(false, true, false, false);
+    timer = setInterval(() => { segundos = (Date.now() - inicio) / 1000; $('tempo').textContent = fmt(segundos); if (segundos >= MAX_SEG) parar(); }, 200);
+  }
+  function parar() { if (rec && rec.state !== 'inactive') { clearInterval(timer); segundos = (Date.now() - inicio) / 1000; rec.stop(); } }
+  function regravar() { blob = null; $('ouvir').hidden = true; $('tempo').textContent = '0:00'; msg(''); botoes(true, false, false, false); $('estado').textContent = 'Clique em Gravar.'; }
+
+  async function enviar() {
+    if (!blob || enviado) return;
+    botoes(false, false, false, false);
+    $('estado').textContent = 'Enviando…';
+    try {
+      const b64 = await new Promise((ok, falha) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1]); fr.onerror = falha; fr.readAsDataURL(blob); });
+      const r = await fetch(API + 'gravador-audio-enviar', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ c, base64: b64, mimetype: mime, segundos: Math.round(segundos) }) });
+      const j = await r.json().catch(() => ({ ok: false, erro: 'resposta inválida (' + r.status + ')' }));
+      if (j.ok) {
+        enviado = true;
+        $('estado').textContent = '';
+        msg('Enviado pela ' + (j.conexao || 'conexão do lead') + '. Pode fechar esta aba.', 'ok');
+      } else {
+        const txt = j.erro === 'precisa de template'
+          ? 'Não enviado: esta conexão é oficial e o lead não escreveu nas últimas 24 h. Use um template no DigiSAC.'
+          : 'Não enviado: ' + (j.erro || 'erro') + (j.motivo ? ' (' + j.motivo + ')' : '') + '.';
+        msg(txt, 'erro');
+        $('estado').textContent = '';
+        const morto = /usado|expirado|inválido|template/.test(j.erro || '');
+        botoes(false, false, !morto, !morto);
+      }
+    } catch (e) { msg('Falha de conexão ao enviar. Tente de novo.', 'erro'); botoes(false, false, true, true); $('estado').textContent = ''; }
+  }
+
+  if (!navigator.mediaDevices || !window.MediaRecorder) { $('para').textContent = 'Este navegador não grava áudio. Use o Chrome.'; return; }
+  $('bGravar').onclick = gravar; $('bParar').onclick = parar; $('bRegravar').onclick = regravar; $('bEnviar').onclick = enviar;
+  carregar();
+})();
+</script>
+</body>
+</html>
