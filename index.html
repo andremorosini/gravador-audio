@@ -59,7 +59,7 @@
   // tira o token da barra de endereço (não fica no histórico nem em print de tela); guarda na aba para sobreviver a um F5
   try { if (c) sessionStorage.setItem('gravador_c', c); else c = sessionStorage.getItem('gravador_c') || ''; } catch (e) {}
   try { history.replaceState(null, '', location.pathname); } catch (e) {}
-  let rec = null, stream = null, partes = [], blob = null, mime = '', inicio = 0, timer = null, segundos = 0, enviado = false;
+  let agendarPara = '', rec = null, stream = null, partes = [], blob = null, mime = '', inicio = 0, timer = null, segundos = 0, enviado = false;
 
   const msg = (texto, tipo) => { const m = $('msg'); m.textContent = texto; m.className = 'msg ' + (tipo || ''); };
   const fmt = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
@@ -76,6 +76,15 @@
       t.append('Para ', Object.assign(document.createElement('b'), { textContent: j.lead }), ' · ' + j.telefone, document.createElement('br'),
                'Pela conexão ', Object.assign(document.createElement('b'), { textContent: j.conexao }), ' · enviado por ' + j.sdr);
       $('para').append(t);
+      if (j.agendar_para) {
+        agendarPara = j.agendar_para;
+        const q = new Date(j.agendar_para + '-03:00');
+        const quando = q.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' às ' + q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+        const ag = document.createElement('span');
+        ag.append(document.createElement('br'), Object.assign(document.createElement('b'), { textContent: 'Será enviado em ' + quando }));
+        $('para').append(ag);
+        $('bEnviar').textContent = 'Agendar';
+      }
       const exp = new Date(j.expira_em);
       $('rodape').textContent = 'MB Advocacia · link de uso único · vale até ' + exp.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
       botoes(true, false, false, false);
@@ -112,7 +121,7 @@
   async function enviar() {
     if (!blob || enviado) return;
     botoes(false, false, false, false);
-    $('estado').textContent = 'Enviando…';
+    $('estado').textContent = agendarPara ? 'Agendando…' : 'Enviando…';
     try {
       const b64 = await new Promise((ok, falha) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1]); fr.onerror = falha; fr.readAsDataURL(blob); });
       const r = await fetch(API + 'gravador-audio-enviar', { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -121,7 +130,10 @@
       if (j.ok) {
         enviado = true;
         $('estado').textContent = '';
-        msg('Enviado pela ' + (j.conexao || 'conexão do lead') + '. Pode fechar esta aba.', 'ok');
+        if (j.agendado) {
+          const q = new Date(j.quando + '-03:00');
+          msg('Agendado para ' + q.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' às ' + q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + '. Pode fechar esta aba.', 'ok');
+        } else msg('Enviado pela ' + (j.conexao || 'conexão do lead') + '. Pode fechar esta aba.', 'ok');
       } else {
         const txt = j.erro === 'precisa de template'
           ? 'Não enviado: esta conexão é oficial e o lead não escreveu nas últimas 24 h. Use um template no DigiSAC.'
